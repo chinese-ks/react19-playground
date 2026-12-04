@@ -284,6 +284,16 @@ function promiseAll(inputs) {
 - `setTimeout(fn, 0)` 也在微任务之后；`async` 本身不是微任务。
 - 同为微任务时看**入队顺序**（先 `await` 再 `.then`，续跑往往在前）。
 
+### Promise.then 链：按行模型（防忘）
+
+- **单链 + `return` 普通值**：可按行记——第 1 个 `.then` ≈ 微任务第 1 行，第 2 个 ≈ 第 2 行……
+- **多条链**：插着排，不能只数自己链上的「第几行」；看全局微任务队列入队顺序。
+- **`return Promise.resolve(x)`**：当前拍的 log 会走，但下一环 `.then` 要**多一拍微任务**解包（仍是微任务，不是宏任务）。它和别的链上的 `.catch().then(...)` 是同一级，谁先入队谁先跑。
+- 若改成直接 `return 3`，下一环通常更早入队（往往排在 catch 后 then 前面）。
+- **`throw`**：跳过中间成功 then → 进 `.catch`；catch `return` 普通值后继续按行。
+
+可运行页：JS 基础 → Promise / .then。
+
 ### async/await 并发（不串行）
 
 `await` 只暂停当前 async 函数，不堵死整个页面；但 `for` 里一个个 `await` 会让请求**串行**，总耗时相加。
