@@ -17,6 +17,17 @@
 
 本 playground 依赖：`react@19.3` / `react-dom@19.3`。
 
+**现网还是 React 18？** 没问题。memo / useCallback / useMemo / useEffect 依赖思路 **18 完全通用**；19 专属 API 用下表「18 等价写法」即可，面试讲「概念 + 18 落地」比只会念新 API 名更加分。
+
+| 19 / 19.2 能力 | 18 怎么解决 |
+| --- | --- |
+| `useEffectEvent` | `ref` 存最新值（或社区 `useEvent` polyfill） |
+| `ref` 当普通 prop | 继续 `forwardRef` |
+| `<Context value={}` | 继续 `<Context.Provider value={}` |
+| `use` / Actions / `useOptimistic` | 暂不用；数据用 Query，提交用手写 pending |
+| `<Activity>` | 条件渲染 / 自管「隐藏仍保 state」 |
+| React Compiler | 继续手写 memo / useCallback / useMemo（测过再加） |
+
 ---
 
 ## 1. 核心概念（几乎每场）
@@ -77,7 +88,11 @@ React 17+ 委托在**根容器**，不再是 `document`。事件池已移除，�
 
 同步外部系统（订阅、定时器、非 React 控件）。提交后跑；依赖变了先 cleanup 再重跑。  
 **不要**用它从 props 推导数据，也**不要**用它响应点击。  
-闭包拿到旧值 → 函数式 setState、ref，或 19.2 `useEffectEvent`。  
+闭包拿到旧值 → 函数式 setState、ref，或 19.2 `useEffectEvent`。
+
+**eslint `exhaustive-deps`：** 先信插件，优先改代码。  
+「fn 只是顺带、只想某变量变才跑 Effect」→ 那几个变量才是 deps；顺带回调用 `useEffectEvent` / ref 读最新值，**不要把不稳定 fn 塞进 deps 凑数**（否则等于每渲重跑）。fn 变了也该重跑 → 写全并 `useCallback`，或逻辑内联进 Effect。  
+「条件变了 → 重新请求再展示」→ Effect 正活；deps 写触发刷新的输入（id/keyword/page…，不看「跟 id 感不感情深」）；请求写在 Effect 里；纯 filter/sort 展示别用 Effect。不要一上来 `eslint-disable`。  
 → 演示：useEffect 依赖/清理；闭包陷阱。
 
 ### useLayoutEffect
@@ -92,12 +107,21 @@ React 17+ 委托在**根容器**，不再是 `document`。事件池已移除，�
 19：`ref` 是普通 prop；ref 回调可返回 cleanup。  
 → 演示：ref vs state；forwardRef；ref 作为 prop；ref 回调清理。
 
-### useMemo / useCallback / memo
+### memo / useCallback / useMemo
 
-没有 Compiler 时：挡住传给 `memo` 子组件的引用变化、稳住依赖、跳过贵计算。  
-`useMemo` **不做语义保证**，React 可丢掉缓存。  
-有 Compiler 后，手写 memo 只留给测过的热点。  
-→ 演示：memo + 不稳定 onClick。
+| | React.memo | useCallback | useMemo |
+| --- | --- | --- | --- |
+| 挡什么 | 子组件重复渲染 | 函数引用变来变去 | 重复计算 / 新对象 |
+| 本质 | 包装组件，props 浅比较 | 缓存函数 | 缓存值 |
+
+口诀：**memo 挡渲染，useCallback 挡新函数，useMemo 挡重算/新引用。** 常一起用：回调和 options 不稳，memo 容易失效。
+
+**金句：`useCallback` 不改变业务结果，改变的是引用稳定性；只有下游在乎引用时才有意义。**
+
+用 vs 不用：普通 Child / 自己绑 onClick → 不用；`memo` 子、Effect/Context 依赖函数 → 用；列表别每行内联，父里一个稳定 `onSelect(id)`。
+
+注意：先测量再加；依赖写对；`useMemo` 不做「只跑一次」的语义保证，别放副作用；`useCallback(fn, deps) ≈ useMemo(() => fn, deps)`；有 React Compiler 时手写往往只留给热点。  
+→ 演示：memo / useCallback / useMemo。
 
 ### useReducer
 
@@ -106,7 +130,17 @@ React 17+ 委托在**根容器**，不再是 `document`。事件池已移除，�
 
 ### 自定义 Hook
 
-`use` 开头；封装有状态逻辑，不封装 JSX；每次调用状态独立。经典：`useFetch` + `AbortController`。
+`use` 开头；封装有状态逻辑，不封装 JSX；**每次调用状态独立**。经典：`useCounter(initial)`、`useFetch` + `AbortController`。
+
+很多地方都 `useCounter()` ≠ 全局变量：A、B 各有一份 count。要同一份：抬到父组件，或放进 Context / Redux。
+
+| | 自定义 Hook | Context | Redux / Zustand |
+| --- | --- | --- | --- |
+| 共享的是 | 代码（逻辑） | 树内一份数据 | 应用级 store |
+| 多处调用 | 默认各管各的 | 同一 Provider 下同一份 | 全局同一份 |
+
+口诀：**Hook 共享代码，Context 共享树内数据，Redux 共享应用级 store。** 服务端列表优先 Query，不要塞进 Redux。  
+→ 演示：自定义 Hook vs Context/Redux。
 
 ---
 
@@ -167,11 +201,18 @@ Context 不是高性能全局 store：value 变了所有消费者重渲染。
 | `use(promise/context)` | 可读 Promise（配合 Suspense）或 Context；可条件调用 |
 | `ref` 作 prop | 告别新代码里的 forwardRef |
 | `<Context value>` | 不必再写 `Context.Provider` |
-| `useEffectEvent` | effect 里要最新值，但不想因此重订阅 |
+| `useEffectEvent` | Effect 里要最新值，但不想因此重订阅；**故意不进 deps**；别当普通回调传子组件 |
 | `<Activity>` | hidden 卸 effect、留 state；替代「卸载就丢草稿」 |
 | `<ViewTransition>` | 仅 Transition 更新触发视图过渡动画 |
 | Fragment ref | 一组兄弟 DOM 共用 ref，少包一层 div |
 | `use(browser())` | 明确退出 SSR；服务端停在 Suspense fallback |
+
+### useEffectEvent（19.2）
+
+把「何时重跑 Effect」和「回调里读最新值」拆开。  
+`roomId` 变才重连 → 进 deps；`theme` 只影响通知文案 → 放进 `useEffectEvent`，不进 deps。  
+**18 等价：** `themeRef.current = theme`，Effect 回调里读 `themeRef.current`。不要在渲染期调用，不要传给子组件当 onClick。  
+→ 演示：useEffectEvent（页内有 18 对照代码）。
 
 ### RSC / Server Actions（无法在本 Vite CSR 项目真实跑）
 
@@ -226,7 +267,27 @@ export async function createComment(text: string) {
 
 ## 7. JS：事件循环 / setTimeout / Promise（playground「JS 基础」）
 
-可运行页：事件循环输出题、setTimeout、Promise/.then、手写 Promise.all / **Promise.race**、**debounce**。
+可运行页：事件循环输出题、setTimeout、Promise/.then、手写 Promise.all / **Promise.race**、**debounce**、**随机颜色 rgba/#**。
+
+### 手写随机颜色（rgba / #hex）
+
+```js
+function randomRgba(alpha = 1) {
+  const r = Math.floor(Math.random() * 256);
+  const g = Math.floor(Math.random() * 256);
+  const b = Math.floor(Math.random() * 256);
+  const a = Math.min(1, Math.max(0, alpha));
+  return `rgba(${r}, ${g}, ${b}, ${a})`;
+}
+
+function randomHex() {
+  const toHex = (n) => n.toString(16).padStart(2, '0');
+  return `#${toHex(Math.floor(Math.random() * 256))}${toHex(Math.floor(Math.random() * 256))}${toHex(Math.floor(Math.random() * 256))}`;
+}
+```
+
+易错：`floor(random*256)` 才是 0–255；hex 必须 `padStart(2,'0')`；rgba 的 a 是 0–1。  
+→ 演示：手写随机颜色 rgba / #。
 
 ### Promise.all 手写（高频）
 
